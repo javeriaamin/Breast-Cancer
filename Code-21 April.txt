@@ -1,0 +1,214 @@
+"""
+=============================================================================
+ BREAST CANCER ANALYSIS - FINAL UNIFIED PIPELINE (FIGURE MATCHED)
+=============================================================================
+ Models:
+   1. DeepLabV3+  → Segmentation
+   2. XAI-CNN     → Classification + Grad-CAM Ready
+   3. QNN         → Quantum Classification
+=============================================================================
+"""
+
+# =========================
+# IMPORTS
+# =========================
+import numpy as np
+import tensorflow as tf
+from tensorflow import keras
+from tensorflow.keras import layers, Model, Input
+from tensorflow.keras.optimizers import Adam
+from tensorflow.keras.utils import to_categorical
+import matplotlib.pyplot as plt
+import pennylane as qml
+
+# =========================
+# GLOBAL SETTINGS
+# =========================
+IMAGE_SIZE = 256
+INPUT_SHAPE = (256, 256, 3)
+NUM_CLASSES = 8
+
+# =========================
+# FIGURE-BASED PARAMETERS
+# =========================
+
+# --- DeepLabV3+ ---
+SEG_EPOCHS = 100
+SEG_BATCH = 8
+SEG_LR = 0.001
+
+# --- XAI-CNN ---
+CNN_EPOCHS = 50
+CNN_BATCH = 8
+CNN_LR = 0.001
+
+# --- QNN ---
+QNN_EPOCHS = 100
+QNN_BATCH = 16
+QNN_LR = 0.002
+
+# =========================
+# DUMMY DATA (Replace with real)
+# =========================
+def create_classification_data(n=200):
+    X = np.random.rand(n, 256, 256, 3)
+    y = to_categorical(np.random.randint(0, NUM_CLASSES, n), NUM_CLASSES)
+    return X, y
+
+def create_segmentation_data(n=60):
+    X = np.random.rand(n, 202, 202, 3)
+    y = np.random.randint(0, NUM_CLASSES, (n, 256, 256))
+    return X, y
+
+# =========================
+# MODEL 1: DeepLabV3+ (Improved Structure)
+# =========================
+def build_seg_model():
+    inputs = Input((202, 202, 3))
+
+    # Feature extraction
+    x = layers.Conv2D(64, 3, padding='same', activation='relu')(inputs)
+    x = layers.Conv2D(128, 3, padding='same', activation='relu')(x)
+
+    # Atrous Conv (DCNN style)
+    atrous = layers.Conv2D(128, 3, dilation_rate=2, padding='same', activation='relu')(x)
+
+    # Upsampling
+    x = layers.UpSampling2D((2,2))(atrous)
+
+    # Final segmentation
+    x = layers.Conv2D(NUM_CLASSES, 1, activation='softmax')(x)
+    x = tf.image.resize(x, [256,256])
+
+    return Model(inputs, x)
+
+# =========================
+# MODEL 2: XAI CNN
+# =========================
+def build_cnn():
+    inputs = Input(INPUT_SHAPE)
+
+    x = layers.Conv2D(32,3,activation='relu')(inputs)
+    x = layers.MaxPooling2D()(x)
+
+    x = layers.Conv2D(64,3,activation='relu')(x)
+    x = layers.MaxPooling2D()(x)
+
+    x = layers.Conv2D(128,3,activation='relu')(x)
+    x = layers.MaxPooling2D()(x)
+
+    x = layers.Flatten()(x)
+
+    x = layers.Dense(128,activation='relu')(x)
+    x = layers.Dropout(0.5)(x)
+
+    outputs = layers.Dense(NUM_CLASSES,activation='softmax')(x)
+
+    return Model(inputs, outputs)
+
+# =========================
+# MODEL 3: QNN
+# =========================
+N_QUBITS = 4
+dev = qml.device("default.qubit", wires=N_QUBITS)
+
+@qml.qnode(dev, interface='tf')
+def quantum_circuit(inputs, weights):
+    qml.AngleEmbedding(inputs, wires=range(N_QUBITS))
+    qml.StronglyEntanglingLayers(weights, wires=range(N_QUBITS))
+    return [qml.expval(qml.PauliZ(i)) for i in range(N_QUBITS)]
+
+weight_shapes = {"weights": (2, N_QUBITS, 3)}
+quantum_layer = qml.qnn.KerasLayer(quantum_circuit, weight_shapes, output_dim=N_QUBITS)
+
+def build_qnn():
+    inputs = Input(INPUT_SHAPE)
+
+    x = layers.Flatten()(inputs)
+    x = layers.Dense(N_QUBITS, activation='tanh')(x)
+    x = layers.Lambda(lambda x: x * np.pi)(x)
+
+    x = quantum_layer(x)
+
+    x = layers.Dense(64, activation='relu')(x)
+    outputs = layers.Dense(NUM_CLASSES, activation='softmax')(x)
+
+    return Model(inputs, outputs)
+
+# =========================
+# TRAINING FUNCTIONS
+# =========================
+def train_segmentation(model, X, y):
+    model.compile(
+        optimizer=Adam(learning_rate=SEG_LR),
+        loss='sparse_categorical_crossentropy'
+    )
+
+    history = model.fit(
+        X, y,
+        epochs=SEG_EPOCHS,
+        batch_size=SEG_BATCH,
+        verbose=1
+    )
+    return history
+
+
+def train_cnn(model, X, y):
+    model.compile(
+        optimizer=Adam(learning_rate=CNN_LR),
+        loss='categorical_crossentropy',
+        metrics=['accuracy']
+    )
+
+    history = model.fit(
+        X, y,
+        validation_split=0.2,
+        epochs=CNN_EPOCHS,
+        batch_size=CNN_BATCH,
+        verbose=1
+    )
+    return history
+
+
+def train_qnn(model, X, y):
+    model.compile(
+        optimizer=Adam(learning_rate=QNN_LR),
+        loss='categorical_crossentropy',
+        metrics=['accuracy']
+    )
+
+    history = model.fit(
+        X, y,
+        validation_split=0.2,
+        epochs=QNN_EPOCHS,
+        batch_size=QNN_BATCH,
+        verbose=1
+    )
+    return history
+
+# =========================
+# MAIN PIPELINE
+# =========================
+if __name__ == "__main__":
+
+    print("🚀 Training Models (FIGURE MATCHED SETTINGS)")
+
+    # -------- SEGMENTATION --------
+    print("\n🔹 Training DeepLabV3+")
+    seg_model = build_seg_model()
+    Xs, ys = create_segmentation_data()
+    train_segmentation(seg_model, Xs, ys)
+
+    # -------- CNN --------
+    print("\n🔹 Training XAI-CNN")
+    cnn = build_cnn()
+    Xc, yc = create_classification_data()
+    train_cnn(cnn, Xc, yc)
+
+    # -------- QNN --------
+    print("\n🔹 Training QNN")
+    qnn = build_qnn()
+    Xq, yq = create_classification_data()
+    train_qnn(qnn, Xq, yq)
+
+    print("\n✅ Training Complete (All Models)")
